@@ -256,7 +256,7 @@ func ProduceSpecificTxEvents[TX eventmodels.AbstractTX, DB eventmodels.CanTransa
 		if ok {
 			budget := remaining - sendAfterRollbackMargin
 			switch {
-			case budget <= 0 && producer.CatchUpProducePolling():
+			case budget <= 0 && producer.CatchUpProduceRunning():
 				return 0, nil
 			case budget > 0 && budget < timeout:
 				timeout = budget
@@ -367,7 +367,7 @@ func produceEvents[TX eventmodels.AbstractTX, DB eventmodels.CanTransact[TX]](ct
 		Where(sq.Eq{"id": ids}).
 		Suffix("FOR UPDATE").
 		PlaceholderFormat(sq.Question)
-	if method == eventmodels.ProduceInTransaction && producer.CatchUpProducePolling() {
+	if method == eventmodels.ProduceInTransaction && producer.CatchUpProduceRunning() {
 		sb = sb.Where("sendAfter > NOW(6)")
 	}
 	q, args, err := sb.ToSql()
