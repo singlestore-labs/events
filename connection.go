@@ -134,6 +134,7 @@ type LibraryNoDB struct {
 	heartbeatRandomness       float64
 	tlsConfig                 *tls.Config
 	producerRunning           atomic.Int32
+	catchUpPolling            atomic.Int32
 	broadcastConsumerBaseName string
 	broadcastConsumerMaxLock  uint32
 	broadcastConsumerSkipLock bool

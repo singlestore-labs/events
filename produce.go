@@ -271,8 +271,16 @@ const catchUpTransactionTimeout = 5 * time.Minute
 // CatchUpProduceRunning reports whether CatchUpProduce has been started.
 // The flag stays set for the life of the process, matching the signal
 // ProduceFromTable uses to hand events to the background producer.
+// A zero sleepTime still counts as started: the channel worker runs, but
+// CatchUpProducePolling reports that the table scan does not.
 func (lib *Library[ID, TX, DB]) CatchUpProduceRunning() bool {
 	return lib.producerRunning.Load() != 0
+}
+
+// CatchUpProducePolling reports whether catch-up is scanning the outgoing
+// table. CatchUpProduce with a zero sleep leaves this false.
+func (lib *Library[ID, TX, DB]) CatchUpProducePolling() bool {
+	return lib.catchUpPolling.Load() != 0
 }
 
 // CatchUpProduce starts a background thread that looks for events that were written to the
@@ -283,6 +291,15 @@ func (lib *Library[ID, TX, DB]) CatchUpProduceRunning() bool {
 // The context given here is expected to live as long as the process, so each
 // database operation it starts is bounded by catchUpTransactionTimeout rather
 // than running until ctx is cancelled.
+//
+// sleepTime is the delay between passes over the outgoing table. Use a longer
+// delay when more servers are polling. A zero sleepTime drains the in-memory
+// channel only and does not scan the table.
+//
+// On SingleStore, events2.Connection.SetCatchUpBuckets splits that scan across
+// id ranges. More buckets means more overhead and less lock contention. With
+// more than one pod, 8 is a good minimum and the count should be about the
+// number of pods, up to 100. Keep the count below 101.
 //
 // CatchUpProduce can only be used after Configure.
 func (lib *Library[ID, TX, DB]) CatchUpProduce(ctx context.Context, sleepTime time.Duration, batchSize int) (chan struct{}, error) {
@@ -308,6 +325,9 @@ func (lib *Library[ID, TX, DB]) CatchUpProduce(ctx context.Context, sleepTime ti
 	}
 	lib.logf(setupCtx, "[events] Catch-up background producer started")
 	_ = lib.producerRunning.Add(1)
+	if sleepTime > 0 {
+		_ = lib.catchUpPolling.Add(1)
+	}
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {

@@ -33,8 +33,12 @@ const (
 	// writer's default write timeout. sendAfterGrace is the same length and is
 	// stamped at the end of the user transaction, so it covers that send and
 	// not the transaction that wrote the row.
-	fastPathSendTimeout = 10 * time.Second
-	sendAfterGrace      = fastPathSendTimeout
+	//
+	// sendAfterRollbackMargin is reserved before sendAfter so a cancelled send
+	// can roll back before catch-up locks the same rows.
+	fastPathSendTimeout     = 10 * time.Second
+	sendAfterGrace          = fastPathSendTimeout
+	sendAfterRollbackMargin = time.Second
 )
 
 var debugging = os.Getenv("EVENTS_DEBUG_PRODUCE") == "true"
@@ -235,10 +239,31 @@ func LockOrError[TX eventmodels.AbstractTX, DB eventmodels.CanTransact[TX]](
 }
 
 func ProduceSpecificTxEvents[TX eventmodels.AbstractTX, DB eventmodels.CanTransact[TX]](ctx context.Context, db DB, ids []eventmodels.BinaryEventID, producer eventmodels.Producer[eventmodels.BinaryEventID, TX]) (int, error) {
-	// One attempt, bounded by fastPathSendTimeout. sendAfterGrace is that same
-	// length and starts at the end of the user transaction. A shorter caller
-	// deadline still wins.
-	ctx, cancel := context.WithTimeout(ctx, fastPathSendTimeout)
+	// One attempt. The limit is fastPathSendTimeout, shortened so the locks
+	// are released sendAfterRollbackMargin before the earliest row's
+	// sendAfter. That deadline is read from the database clock. A shorter
+	// caller deadline still wins. When this server is polling and the
+	// deadline has already passed, the rows are left for catch-up.
+	timeout := fastPathSendTimeout
+	if producer != nil && len(ids) > 0 {
+		remaining, ok, err := sendAfterRemaining(ctx, db, ids)
+		if err != nil {
+			if ctx.Err() != nil {
+				return 0, nil
+			}
+			return 0, err
+		}
+		if ok {
+			budget := remaining - sendAfterRollbackMargin
+			switch {
+			case budget <= 0 && producer.CatchUpProducePolling():
+				return 0, nil
+			case budget > 0 && budget < timeout:
+				timeout = budget
+			}
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	startTime := time.Now()
 	count, err := produceEvents[TX, DB](ctx, db, eventmodels.ProduceInTransaction, ids, producer)
@@ -318,9 +343,9 @@ func ProduceDroppedTxEvents[TX eventmodels.AbstractTX, DB eventmodels.CanTransac
 // the message queue. Locks are taken by primary key. If none of the ids are
 // still pending, sql.ErrNoRows is returned.
 //
-// While catch-up is running, a post-commit send leaves rows whose sendAfter has
-// passed. Those belong to catch-up. With no catch-up running, every requested
-// id is sent so nothing is stranded.
+// While this server is polling for dropped events, a post-commit send leaves
+// rows whose sendAfter has passed. Those belong to catch-up. Otherwise every
+// requested id is sent so nothing is stranded.
 func produceEvents[TX eventmodels.AbstractTX, DB eventmodels.CanTransact[TX]](ctx context.Context, db DB, method eventmodels.ProduceMethod, ids []eventmodels.BinaryEventID, producer eventmodels.Producer[eventmodels.BinaryEventID, TX]) (int, error) {
 	if producer == nil {
 		return 0, errors.Errorf("attempt to produce events with a connection not augmented with a producer")
@@ -342,7 +367,7 @@ func produceEvents[TX eventmodels.AbstractTX, DB eventmodels.CanTransact[TX]](ct
 		Where(sq.Eq{"id": ids}).
 		Suffix("FOR UPDATE").
 		PlaceholderFormat(sq.Question)
-	if method == eventmodels.ProduceInTransaction && producer.CatchUpProduceRunning() {
+	if method == eventmodels.ProduceInTransaction && producer.CatchUpProducePolling() {
 		sb = sb.Where("sendAfter > NOW(6)")
 	}
 	q, args, err := sb.ToSql()
@@ -473,6 +498,28 @@ func selectCatchUpIDs[TX eventmodels.AbstractTX, DB eventmodels.CanTransact[TX]]
 	return ids, nil
 }
 
+// sendAfterRemaining is how long the database clock says remains until the
+// earliest sendAfter among these ids. ok is false when none of the ids are
+// still in the table.
+func sendAfterRemaining[TX eventmodels.AbstractTX, DB eventmodels.CanTransact[TX]](ctx context.Context, db DB, ids []eventmodels.BinaryEventID) (remaining time.Duration, ok bool, err error) {
+	q, args, err := sq.Select("TIMESTAMPDIFF(MICROSECOND, NOW(6), MIN(sendAfter))").
+		From("eventsOutgoing").
+		Where(sq.Eq{"id": ids}).
+		PlaceholderFormat(sq.Question).
+		ToSql()
+	if err != nil {
+		return 0, false, errors.Errorf("cannot build sendAfter deadline query: %w", err)
+	}
+	var micros sql.NullInt64
+	if err := db.QueryRowContext(ctx, q, args...).Scan(&micros); err != nil {
+		return 0, false, errors.Errorf("cannot read sendAfter deadline: %w", err)
+	}
+	if !micros.Valid {
+		return 0, false, nil
+	}
+	return time.Duration(micros.Int64) * time.Microsecond, true, nil
+}
+
 // selectCatchUpBucketCounts returns how many catch-up-eligible rows are in
 // each bucket. The result is one JSON array so a changing bucket count still
 // scans into one Go value.
@@ -525,11 +572,12 @@ func SaveEventsInsideTx[TX eventmodels.AbstractTX](ctx context.Context, backupTr
 	ib := sq.Insert("eventsOutgoing").
 		Columns("id", "sequenceNumber", "topic", "ts", "`key`", "data", "headers", "sendAfter").
 		PlaceholderFormat(sq.Question)
-	// Insert with sendAfter = NOW(6). When catch-up is running, the last
-	// statement of this call stamps NOW(6) plus the grace. Transact makes
-	// this call after the user's function returns, immediately before commit,
-	// so the grace does not include the user transaction.
-	catchUpRunning := optProducer != nil && optProducer.CatchUpProduceRunning()
+	// Insert with sendAfter = NOW(6). When a producer is configured, the last
+	// statement stamps NOW(6) plus the grace so any server's catch-up waits
+	// out the post-commit send. Transact makes this call after the user's
+	// function returns, immediately before commit. With no producer, only
+	// catch-up can send the row, so it stays eligible immediately.
+	stampGrace := optProducer != nil
 
 	for i, event := range events {
 		topic := event.GetTopic()
@@ -560,7 +608,7 @@ func SaveEventsInsideTx[TX eventmodels.AbstractTX](ctx context.Context, backupTr
 		tracer("[SaveEventsInsideTx] could not insert event: %s: %s", sql, err)
 		return nil, errors.WithStack(err)
 	}
-	if catchUpRunning {
+	if stampGrace {
 		if err := stampSendAfter(ctx, tx, ids); err != nil {
 			return nil, err
 		}
