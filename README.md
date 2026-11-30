@@ -90,7 +90,12 @@ closed.
 After `Configure` you can start a background produce thread. This handles sending events
 that were created transactionally but not actually sent at the time of the transaction.
 There should be at least one server doing this. The more servers doing this, the longer
-the delay can be. In the control plane, this is handled by the state service.
+the delay between passes should be. In the control plane, this is handled by the state service.
+
+On SingleStore, catch-up splits the id space into buckets so those servers lock different
+rows. More buckets means more overhead and less lock contention. With more than one pod,
+8 is a good minimum, and the count should be about the number of pods, up to 100. Keep
+the count below 101. `events2.Connection.SetCatchUpBuckets` changes it. The default is 8.
 
 ```go
 producerDone, err := eventLib.CatchUpProduce(ctx, time.Second*5, 64)
