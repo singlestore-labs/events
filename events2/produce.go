@@ -257,11 +257,26 @@ func ProduceDroppedTxEvents[TX eventmodels.AbstractTX, DB eventmodels.CanTransac
 		return 0, errors.Errorf("attempt to produce dropped events with a connection not augmented with a producer")
 	}
 	var totalCount int
+	var counts []int
+	if bucketCount > 1 {
+		var err error
+		counts, err = selectCatchUpBucketCounts(ctx, db, bucketCount)
+		if err != nil {
+			if ctx.Err() != nil {
+				return totalCount, nil
+			}
+			_ = producer.RecordError(ctx, "produceStoredEvents", err)
+			return totalCount, err
+		}
+	}
 	for step := 0; step < bucketCount; step++ {
 		if ctx.Err() != nil {
 			return totalCount, nil
 		}
 		bucket := bucketForStep(step, stride, offset, bucketCount)
+		if counts != nil && counts[bucket] == 0 {
+			continue
+		}
 		for {
 			ids, err := selectCatchUpIDs(ctx, db, batchSize, bucket, bucketCount)
 			if err != nil {
@@ -456,6 +471,25 @@ func selectCatchUpIDs[TX eventmodels.AbstractTX, DB eventmodels.CanTransact[TX]]
 		return nil, errors.Errorf("cannot read catch-up event ids: %w", err)
 	}
 	return ids, nil
+}
+
+// selectCatchUpBucketCounts returns how many catch-up-eligible rows are in
+// each bucket. The result is one JSON array so a changing bucket count still
+// scans into one Go value.
+func selectCatchUpBucketCounts[TX eventmodels.AbstractTX, DB eventmodels.CanTransact[TX]](ctx context.Context, db DB, bucketCount int) ([]int, error) {
+	q, args := catchUpBucketCountSQL(bucketCount)
+	var raw []byte
+	if err := db.QueryRowContext(ctx, q, args...).Scan(&raw); err != nil {
+		return nil, errors.Errorf("cannot count catch-up events by bucket: %w", err)
+	}
+	counts := make([]int, 0, bucketCount)
+	if err := json.Unmarshal(raw, &counts); err != nil {
+		return nil, errors.Errorf("cannot read catch-up bucket counts: %w", err)
+	}
+	if len(counts) != bucketCount {
+		return nil, errors.Errorf("catch-up bucket count query returned %d counts for %d buckets", len(counts), bucketCount)
+	}
+	return counts, nil
 }
 
 func MarkEventProcessed[TX eventmodels.AbstractTX](ctx context.Context, tx TX, topic string, source string, id string, handlerName string) error {

@@ -2,6 +2,7 @@ package events2
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	sq "github.com/Masterminds/squirrel"
@@ -110,6 +111,20 @@ func TestCatchUpWalkCoversEveryBucket(t *testing.T) {
 	}
 	assert.Len(t, seen, conn.catchUpBuckets)
 	assert.Equal(t, conn.catchUpOffset, bucketForStep(0, conn.catchUpStride, conn.catchUpOffset, conn.catchUpBuckets))
+}
+
+func TestCatchUpBucketCountSQL(t *testing.T) {
+	q, args := catchUpBucketCountSQL(8)
+	assert.Contains(t, q, "JSON_BUILD_ARRAY(")
+	assert.Equal(t, 8, strings.Count(q, "CAST(COALESCE(SUM("))
+	assert.NotContains(t, q, "JSON_ARRAY(")
+	require.Len(t, args, 15)
+
+	assert.Equal(t, 8, strings.Count(q, "id >= ?"))
+	assert.Equal(t, 7, strings.Count(q, "id < ?"))
+	assert.Equal(t, make([]byte, 16), args[0])
+	assert.Equal(t, byte(0x20), args[1].([]byte)[0])
+	assert.Equal(t, byte(0xe0), args[14].([]byte)[0])
 }
 
 func TestSendAfterExpr(t *testing.T) {
