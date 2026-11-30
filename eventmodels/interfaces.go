@@ -59,15 +59,11 @@ type Producer[ID AbstractID[ID], TX AbstractTX] interface {
 	IsConfigured() bool
 	ValidateTopics(context.Context, []string) error
 	TracerProvider(context.Context) Tracer
-	// CatchUpProduceRunning reports whether a background catch-up producer has
-	// been started. The flag stays set even when CatchUpProduce was asked not
-	// to scan the table.
-	CatchUpProduceRunning() bool
-	// CatchUpProducePolling reports whether catch-up is scanning the outgoing
+	// CatchUpProduceRunning reports whether catch-up is scanning the outgoing
 	// table for rows the post-commit send left behind. It is false when
 	// CatchUpProduce was started with a zero sleep, which only drains the
 	// in-memory channel.
-	CatchUpProducePolling() bool
+	CatchUpProduceRunning() bool
 }
 
 // TracerConfig is how tracing becomes richer. All fields are optional. Additional fields may be
