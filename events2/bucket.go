@@ -13,10 +13,15 @@ const defaultCatchUpBuckets = 8
 // eventsOutgoing into. Values below 1 are stored as 1, which turns bucketing
 // off. The default is 8.
 //
-// The stride and starting bucket are chosen in New and never change. The
-// stride is a prime of at least 100, so any count below that is visited
-// exactly once. Call this before catch-up starts. It is not goroutine-safe,
-// and there is no reason to change the count once catch-up is running.
+// More buckets means more overhead and less lock contention. With more than
+// one pod, 8 is a good minimum, and the count should be about the number of
+// pods, up to 100. Keep the count below 101. The stride is a prime of at
+// least 100, chosen once in New, so a larger count can share a factor with
+// the stride and the walk repeats one bucket.
+//
+// Call this before catch-up starts. It is not goroutine-safe, and there is
+// no reason to change the count once catch-up is running. Use a longer delay
+// between catch-up passes when more pods are polling.
 func (c *Connection[TX, DB]) SetCatchUpBuckets(n int) {
 	if n < 1 {
 		n = 1
