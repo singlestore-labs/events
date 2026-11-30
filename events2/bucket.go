@@ -2,6 +2,7 @@ package events2
 
 import (
 	"math/big"
+	"strings"
 
 	sq "github.com/Masterminds/squirrel"
 )
@@ -57,6 +58,26 @@ func idBound(i *big.Int) []byte {
 	out := make([]byte, 16)
 	copy(out[16-len(raw):], raw)
 	return out
+}
+
+// catchUpBucketCountSQL counts eligible rows in each id range and returns
+// those counts as one JSON array. A zero entry means that bucket can be
+// skipped. The last bucket has no upper bound.
+func catchUpBucketCountSQL(count int) (string, []any) {
+	parts := make([]string, count)
+	args := make([]any, 0, count*2)
+	for bucket := 0; bucket < count; bucket++ {
+		low, high, hasHigh := bucketBounds(bucket, count)
+		if hasHigh {
+			parts[bucket] = "CAST(COALESCE(SUM(CASE WHEN id >= ? AND id < ? THEN 1 ELSE 0 END), 0) AS SIGNED)"
+			args = append(args, low, high)
+		} else {
+			parts[bucket] = "CAST(COALESCE(SUM(CASE WHEN id >= ? THEN 1 ELSE 0 END), 0) AS SIGNED)"
+			args = append(args, low)
+		}
+	}
+	q := "SELECT JSON_BUILD_ARRAY(" + strings.Join(parts, ", ") + ") FROM eventsOutgoing WHERE sendAfter <= NOW(6)"
+	return q, args
 }
 
 func bucketForStep(step, stride, offset, count int) int {
