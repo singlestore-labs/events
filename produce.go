@@ -268,18 +268,10 @@ func (lib *Library[ID, TX, DB]) ProduceFromTable(ctx context.Context, eventsByTo
 // responsible for their own deadlines.
 const catchUpTransactionTimeout = 5 * time.Minute
 
-// CatchUpProduceRunning reports whether CatchUpProduce has been started.
-// The flag stays set for the life of the process, matching the signal
-// ProduceFromTable uses to hand events to the background producer.
-// A zero sleepTime still counts as started: the channel worker runs, but
-// CatchUpProducePolling reports that the table scan does not.
+// CatchUpProduceRunning reports whether catch-up is scanning the outgoing
+// table. A zero sleepTime leaves this false. The channel worker still runs
+// in that case, and ProduceFromTable still hands it events.
 func (lib *Library[ID, TX, DB]) CatchUpProduceRunning() bool {
-	return lib.producerRunning.Load() != 0
-}
-
-// CatchUpProducePolling reports whether catch-up is scanning the outgoing
-// table. CatchUpProduce with a zero sleep leaves this false.
-func (lib *Library[ID, TX, DB]) CatchUpProducePolling() bool {
 	return lib.catchUpPolling.Load() != 0
 }
 
