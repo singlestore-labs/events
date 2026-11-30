@@ -246,6 +246,9 @@ func ProduceSpecificTxEvents[TX eventmodels.AbstractTX, DB eventmodels.CanTransa
 	// deadline has already passed, the rows are left for catch-up.
 	timeout := fastPathSendTimeout
 	if producer != nil && len(ids) > 0 {
+		// remaining is measured when the database evaluates NOW(6). The
+		// reply takes time to come back, so that time comes out of the budget.
+		queryStart := time.Now()
 		remaining, ok, err := sendAfterRemaining(ctx, db, ids)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -254,7 +257,7 @@ func ProduceSpecificTxEvents[TX eventmodels.AbstractTX, DB eventmodels.CanTransa
 			return 0, err
 		}
 		if ok {
-			budget := remaining - sendAfterRollbackMargin
+			budget := remaining - sendAfterRollbackMargin - time.Since(queryStart)
 			switch {
 			case budget <= 0 && producer.CatchUpProduceRunning():
 				return 0, nil
@@ -294,15 +297,25 @@ func ProduceDroppedTxEvents[TX eventmodels.AbstractTX, DB eventmodels.CanTransac
 			return totalCount, err
 		}
 	}
-	for step := 0; step < bucketCount; step++ {
-		if ctx.Err() != nil {
-			return totalCount, nil
+	active := make([]bool, bucketCount)
+	for bucket := 0; bucket < bucketCount; bucket++ {
+		if counts == nil || counts[bucket] > 0 {
+			active[bucket] = true
 		}
-		bucket := bucketForStep(step, stride, offset, bucketCount)
-		if counts != nil && counts[bucket] == 0 {
-			continue
-		}
-		for {
+	}
+	// One batch per bucket before any bucket gets another, so a full bucket
+	// cannot take the whole pass. A short or empty batch is finished.
+	more := true
+	for more {
+		more = false
+		for step := 0; step < bucketCount; step++ {
+			if ctx.Err() != nil {
+				return totalCount, nil
+			}
+			bucket := bucketForStep(step, stride, offset, bucketCount)
+			if !active[bucket] {
+				continue
+			}
 			ids, err := selectCatchUpIDs(ctx, db, batchSize, bucket, bucketCount)
 			if err != nil {
 				if ctx.Err() != nil {
@@ -312,7 +325,8 @@ func ProduceDroppedTxEvents[TX eventmodels.AbstractTX, DB eventmodels.CanTransac
 				return totalCount, err
 			}
 			if len(ids) == 0 {
-				break
+				active[bucket] = false
+				continue
 			}
 			count, err := produceEvents(ctx, db, eventmodels.ProduceCatchUp, ids, producer)
 			totalCount += count
@@ -322,14 +336,17 @@ func ProduceDroppedTxEvents[TX eventmodels.AbstractTX, DB eventmodels.CanTransac
 			switch {
 			case errors.Is(err, sql.ErrNoRows):
 				// The pre-selected rows were taken by another producer.
+				more = true
 			case err != nil:
 				_ = producer.RecordError(ctx, "produceStoredEvents", err)
 				return totalCount, err
 			default:
 				producer.TracerProvider(ctx)("[events] Catch-up background producer sent %d events", count)
-			}
-			if len(ids) < batchSize {
-				break
+				if len(ids) < batchSize {
+					active[bucket] = false
+				} else {
+					more = true
+				}
 			}
 		}
 	}

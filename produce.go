@@ -389,6 +389,7 @@ func (lib *Library[ID, TX, DB]) CatchUpProduce(ctx context.Context, sleepTime ti
 		if sleepTime == 0 {
 			return
 		}
+		defer func() { _ = lib.catchUpPolling.Add(-1) }()
 		timer := time.NewTimer(sleepTime)
 		for {
 			// ProduceDroppedTxEvents drains in a series of transactions, so
