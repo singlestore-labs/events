@@ -115,6 +115,10 @@ type AbstractDB[ID AbstractID[ID], TX AbstractTX] interface {
 	// TrimEventsProcessed deletes rows whose processedAt is before trimOlderThan. Implementations
 	// may move trimOlderThan earlier to cover clock and time zone differences with the database.
 	// interval == 0 does not pause between full batches.
+	//
+	// SingleStore only supports microsecond precision for DATETIME values. Any precision finer
+	// than a microsecond is truncated, so implementations should truncate trimOlderThan to
+	// microseconds before comparing it with processedAt.
 	TrimEventsProcessed(ctx context.Context, topic string, trimOlderThan time.Time, batchSize int, betweenBatchPause time.Duration) (int64, error)
 }
 

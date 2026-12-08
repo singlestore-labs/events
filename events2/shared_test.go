@@ -104,6 +104,27 @@ func s2conn(db *sql.DB) *DBType {
 
 type LibraryType = events.Library[eventmodels.BinaryEventID, *eventdb.ExampleBasicTX, *events2.Connection[*eventdb.ExampleBasicTX, eventdb.ExampleBasicDB]]
 
+func backdateS2(db *sql.DB) eventtest.BackdateProcessed {
+	return func(ctx context.Context, topic, id string, processedAt time.Time) error {
+		_, err := db.ExecContext(ctx, `UPDATE eventsProcessed SET processedAt = ? WHERE topic = ? AND id = ?`, processedAt.Truncate(time.Microsecond), topic, id)
+		return err
+	}
+}
+
+func TestTrimEventsProcessedS2(t *testing.T) {
+	t.Parallel()
+	ntest.RunTest(ntest.BufferedLogger(t), chain, func(ctx context.Context, t ntest.T, conn *DBType, db *sql.DB) {
+		eventtest.TrimEventsProcessedTest[eventmodels.BinaryEventID, *eventdb.ExampleBasicTX, *DBType](ctx, t, conn, events2.TrimOffset, backdateS2(db))
+	})
+}
+
+func TestTrimExactlyOnceS2(t *testing.T) {
+	t.Parallel()
+	ntest.RunTest(ntest.BufferedLogger(t), chain, func(ctx context.Context, t ntest.T, conn *DBType, db *sql.DB, brokers eventtest.Brokers, prefix eventtest.Prefix) {
+		eventtest.TrimExactlyOnceTest[eventmodels.BinaryEventID, *eventdb.ExampleBasicTX, *DBType](ctx, t, conn, brokers, prefix, events2.TrimOffset, backdateS2(db))
+	})
+}
+
 func TestSharedEventS2(t *testing.T) {
 	t.Log("starting S2 martrix tests")
 	ntest.RunParallelMatrix(ntest.BufferedLogger(t),

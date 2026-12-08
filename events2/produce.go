@@ -143,6 +143,12 @@ func (c Connection[TX, DB]) MarkEventProcessed(ctx context.Context, tx TX, topic
 	return MarkEventProcessed[TX](ctx, tx, topic, source, id, handlerName)
 }
 
+// TrimEventsProcessed deletes eventsProcessed rows for topic whose processedAt is before
+// trimOlderThan minus trimOffset, in batches of batchSize.
+//
+// SingleStore only supports microsecond precision for DATETIME(6) values. Any time precision
+// finer than a microsecond is truncated, so trimOlderThan is truncated to microseconds before
+// it is compared with processedAt.
 func (c Connection[TX, DB]) TrimEventsProcessed(ctx context.Context, topic string, trimOlderThan time.Time, batchSize int, betweenBatchPause time.Duration) (int64, error) {
 	if batchSize <= 0 {
 		return 0, errors.Errorf("trim batch size %d must be positive", batchSize)
@@ -150,8 +156,9 @@ func (c Connection[TX, DB]) TrimEventsProcessed(ctx context.Context, topic strin
 	if betweenBatchPause < 0 {
 		return 0, errors.Errorf("between batch pause %s must not be negative", betweenBatchPause)
 	}
-	// processedAt is written by NOW() in the cluster's time zone.
-	trimOlderThan = trimOlderThan.Add(-trimOffset)
+	// processedAt is written by NOW() in the cluster's time zone. SingleStore only supports
+	// microsecond precision, so finer precision is truncated.
+	trimOlderThan = trimOlderThan.Add(-trimOffset).Truncate(time.Microsecond)
 	var total int64
 	for {
 		result, err := c.ExecContext(ctx, `
