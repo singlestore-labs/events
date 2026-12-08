@@ -255,6 +255,10 @@ func (lib *Library[ID, TX, DB]) ProduceFromTable(ctx context.Context, eventsByTo
 // for hours. That holds back restart_lsn on PostgreSQL replication slots and
 // retains WAL.
 //
+// Post-commit sends go through ProduceSpecificTxEvents. SingleStore bounds
+// each of those more tightly than this, so their locks are released before
+// catch-up is allowed to claim the same rows.
+//
 // When it expires the transaction rolls back, undoing the uncommitted deletes,
 // and the events are sent by a later pass. A canceled Kafka write may still
 // reach the broker, so this can duplicate an event but cannot lose one, which
@@ -264,6 +268,13 @@ func (lib *Library[ID, TX, DB]) ProduceFromTable(ctx context.Context, eventsByTo
 // responsible for their own deadlines.
 const catchUpTransactionTimeout = 5 * time.Minute
 
+// CatchUpProduceRunning reports whether catch-up is scanning the outgoing
+// table. A zero sleepTime leaves this false. The channel worker still runs
+// in that case, and ProduceFromTable still hands it events.
+func (lib *Library[ID, TX, DB]) CatchUpProduceRunning() bool {
+	return lib.catchUpPolling.Load() != 0
+}
+
 // CatchUpProduce starts a background thread that looks for events that were written to the
 // database during a transaction but were not sent to Kafka
 //
@@ -272,6 +283,15 @@ const catchUpTransactionTimeout = 5 * time.Minute
 // The context given here is expected to live as long as the process, so each
 // database operation it starts is bounded by catchUpTransactionTimeout rather
 // than running until ctx is cancelled.
+//
+// sleepTime is the delay between passes over the outgoing table. Use a longer
+// delay when more servers are polling. A zero sleepTime drains the in-memory
+// channel only and does not scan the table.
+//
+// On SingleStore, events2.Connection.SetCatchUpBuckets splits that scan across
+// id ranges. More buckets means more overhead and less lock contention. With
+// more than one pod, 8 is a good minimum and the count should be about the
+// number of pods, up to 100. Keep the count below 101.
 //
 // CatchUpProduce can only be used after Configure.
 func (lib *Library[ID, TX, DB]) CatchUpProduce(ctx context.Context, sleepTime time.Duration, batchSize int) (chan struct{}, error) {
@@ -297,6 +317,9 @@ func (lib *Library[ID, TX, DB]) CatchUpProduce(ctx context.Context, sleepTime ti
 	}
 	lib.logf(setupCtx, "[events] Catch-up background producer started")
 	_ = lib.producerRunning.Add(1)
+	if sleepTime > 0 {
+		_ = lib.catchUpPolling.Add(1)
+	}
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
@@ -366,6 +389,7 @@ func (lib *Library[ID, TX, DB]) CatchUpProduce(ctx context.Context, sleepTime ti
 		if sleepTime == 0 {
 			return
 		}
+		defer func() { _ = lib.catchUpPolling.Add(-1) }()
 		timer := time.NewTimer(sleepTime)
 		for {
 			// ProduceDroppedTxEvents drains in a series of transactions, so
