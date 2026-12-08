@@ -106,7 +106,7 @@ func (lib *LibraryNoDB) getKafkaTopicConfig(unprefixedTopic string) ([]kafka.Des
 // UpdateTopicConfigs updates every topic registered in topicConfig while service is running.
 // If a topic doesn't already exist, it will be created.
 // Configs that were not set with SetTopicConfig are left as they are in Kafka.
-// NOTE: Do not use it as start up set up, use SetTopicConfig().
+// NOTE: Do not use it as start up setup, use SetTopicConfig().
 func (lib *LibraryNoDB) UpdateTopicConfigs(ctx context.Context) (err error) {
 	topics := func() []string {
 		lib.lock.Lock()

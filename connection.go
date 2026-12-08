@@ -164,12 +164,12 @@ type LibraryNoDB struct {
 	// "ready" is isRunning:
 	// - (no additional fields)
 	//
+	// anytime (regardless of "ready"):
+	// - reading/writing topicConfig and kafkaTopicConfig
+	//
 	// lock is not needed when "ready" is isRunning:
 	// - reading most fields of Library
 	// - reading "readers" (used while consuming)
-	//
-	// any time (regardless of "ready"):
-	// - reading/writing topicConfig and kafkaTopicConfig
 	lock sync.Mutex // taken when adjusting consumers
 
 	broadcastConsumerGroupName gwrap.AtomicValue[consumerGroupName]
