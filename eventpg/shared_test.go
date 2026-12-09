@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/memsql/ntest"
 	"github.com/muir/libschema"
@@ -82,6 +83,27 @@ func pgconn(db *sql.DB) *DBType {
 }
 
 type LibraryType = events.Library[eventmodels.StringEventID, *eventdb.ExampleBasicTX, *eventpg.Connection[*eventdb.ExampleBasicTX, eventdb.ExampleBasicDB]]
+
+func backdatePG(db *sql.DB) eventtest.BackdateProcessed {
+	return func(ctx context.Context, topic, id string, processedAt time.Time) error {
+		_, err := db.ExecContext(ctx, `UPDATE eventsProcessed SET processedAt = $1 WHERE topic = $2 AND id = $3`, processedAt, topic, id)
+		return err
+	}
+}
+
+func TestTrimEventsProcessedPG(t *testing.T) {
+	t.Parallel()
+	ntest.RunTest(ntest.BufferedLogger(t), chain, func(ctx context.Context, t ntest.T, conn *DBType, db *sql.DB) {
+		eventtest.TrimEventsProcessedTest[eventmodels.StringEventID, *eventdb.ExampleBasicTX, *DBType](ctx, t, conn, eventpg.TrimOffset, backdatePG(db))
+	})
+}
+
+func TestTrimExactlyOncePG(t *testing.T) {
+	t.Parallel()
+	ntest.RunTest(ntest.BufferedLogger(t), chain, func(ctx context.Context, t ntest.T, conn *DBType, db *sql.DB, brokers eventtest.Brokers, prefix eventtest.Prefix) {
+		eventtest.TrimExactlyOnceTest[eventmodels.StringEventID, *eventdb.ExampleBasicTX, *DBType](ctx, t, conn, brokers, prefix, eventpg.TrimOffset, backdatePG(db))
+	})
+}
 
 func TestSharedEventPG(t *testing.T) {
 	t.Log("starting Postgres matrix tests")
