@@ -94,8 +94,9 @@ the delay between passes should be. In the control plane, this is handled by the
 
 On SingleStore, catch-up splits the id space into buckets so those servers lock different
 rows. More buckets means more overhead and less lock contention. With more than one pod,
-8 is a good minimum, and the count should be about the number of pods, up to 100. Keep
-the count below 101. `events2.Connection.SetCatchUpBuckets` changes it. The default is 8.
+8 is a good minimum, and the count should be about the number of pods, up to 100.
+`events2.Connection.SetCatchUpBuckets` changes it and stores anything above 100 as 100.
+The default is 8.
 
 ```go
 producerDone, err := eventLib.CatchUpProduce(ctx, time.Second*5, 64)

@@ -29,6 +29,11 @@ func TestSetCatchUpBuckets(t *testing.T) {
 	assert.Equal(t, 8, conn.catchUpBuckets)
 	assert.Equal(t, stride, conn.catchUpStride)
 	assert.Equal(t, offset, conn.catchUpOffset)
+
+	conn.SetCatchUpBuckets(maxCatchUpBuckets + 1)
+	assert.Equal(t, maxCatchUpBuckets, conn.catchUpBuckets)
+	assert.Equal(t, stride, conn.catchUpStride)
+	assert.Equal(t, offset, conn.catchUpOffset)
 }
 
 func TestBucketBoundsTileTheIDSpace(t *testing.T) {
@@ -79,6 +84,20 @@ func TestApplyBucketBounds(t *testing.T) {
 	assert.NotContains(t, q, "id < ?")
 	require.Len(t, args, 1)
 	assert.Equal(t, byte(0xe0), args[0].([]byte)[0])
+}
+
+func TestPrimesAtLeast100(t *testing.T) {
+	require.Len(t, primesAtLeast100, 300)
+	assert.Equal(t, 101, primesAtLeast100[0])
+	assert.Equal(t, 2153, primesAtLeast100[len(primesAtLeast100)-1])
+	previous := 100
+	for _, p := range primesAtLeast100 {
+		assert.Greater(t, p, previous)
+		for d := 2; d*d <= p; d++ {
+			assert.NotZero(t, p%d, "%d is divisible by %d", p, d)
+		}
+		previous = p
+	}
 }
 
 func TestCatchUpStrideVisitsEveryBucket(t *testing.T) {

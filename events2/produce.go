@@ -328,9 +328,9 @@ func ProduceSpecificTxEvents[TX eventmodels.AbstractTX, DB eventmodels.CanTransa
 	return count, err
 }
 
-// ProduceDroppedTxEvents drains one catch-up pass. It is not goroutine-safe.
-// The bucket count, stride, and offset are supplied by the caller and must not
-// change during the call, and only one pass may run at a time.
+// ProduceDroppedTxEvents drains one catch-up pass. It is not safe to change
+// the number of buckets while a call is running, or to call it in parallel
+// with itself.
 func ProduceDroppedTxEvents[TX eventmodels.AbstractTX, DB eventmodels.CanTransact[TX]](ctx context.Context, db DB, batchSize int, producer eventmodels.Producer[eventmodels.BinaryEventID, TX], bucketCount, stride, offset int) (int, error) {
 	if producer == nil {
 		return 0, errors.Errorf("attempt to produce dropped events with a connection not augmented with a producer")
@@ -363,6 +363,9 @@ func ProduceDroppedTxEvents[TX eventmodels.AbstractTX, DB eventmodels.CanTransac
 			if ctx.Err() != nil {
 				return totalCount, nil
 			}
+			// Each pod starts at a random bucket and then walks in its own order,
+			// so catch-up passes do not all lock the same id range. SingleStore
+			// has no SKIP LOCKED.
 			bucket := bucketForStep(step, stride, offset, bucketCount)
 			if !active[bucket] {
 				continue

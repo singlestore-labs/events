@@ -291,7 +291,7 @@ func (lib *Library[ID, TX, DB]) CatchUpProduceRunning() bool {
 // On SingleStore, events2.Connection.SetCatchUpBuckets splits that scan across
 // id ranges. More buckets means more overhead and less lock contention. With
 // more than one pod, 8 is a good minimum and the count should be about the
-// number of pods, up to 100. Keep the count below 101.
+// number of pods, up to 100. Values above 100 are stored as 100.
 //
 // CatchUpProduce can only be used after Configure.
 func (lib *Library[ID, TX, DB]) CatchUpProduce(ctx context.Context, sleepTime time.Duration, batchSize int) (chan struct{}, error) {
