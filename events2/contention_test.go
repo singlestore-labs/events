@@ -46,7 +46,7 @@ func TestCatchUpBucketsParallel(t *testing.T) {
 	// at connect time, so connections opened earlier would keep the old value.
 	previous := setLockWaitTimeout(t, ctx, 1)
 	t.Cleanup(func() {
-		restoreLockWaitTimeout(previous)
+		restoreLockWaitTimeout(t, previous)
 	})
 
 	db := sqlDB(ntest.BufferedLogger(t), ctx)
@@ -183,7 +183,9 @@ func setLockWaitTimeout(t *testing.T, ctx context.Context, seconds int) int {
 	require.NotEmpty(t, dsn)
 	db, err := sql.Open("mysql", dsn)
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() {
+		require.NoError(t, db.Close())
+	}()
 	var previous int
 	require.NoError(t, db.QueryRowContext(ctx, "SELECT @@GLOBAL.lock_wait_timeout").Scan(&previous))
 	_, err = db.ExecContext(ctx, fmt.Sprintf("SET GLOBAL lock_wait_timeout = %d", seconds))
@@ -191,14 +193,16 @@ func setLockWaitTimeout(t *testing.T, ctx context.Context, seconds int) int {
 	return previous
 }
 
-func restoreLockWaitTimeout(seconds int) {
+func restoreLockWaitTimeout(t *testing.T, seconds int) {
+	t.Helper()
 	dsn := os.Getenv("EVENTS_S2TEST_DSN")
 	db, err := sql.Open("mysql", dsn)
-	if err != nil {
-		return
-	}
-	defer db.Close()
-	_, _ = db.ExecContext(context.Background(), fmt.Sprintf("SET GLOBAL lock_wait_timeout = %d", seconds))
+	require.NoError(t, err)
+	defer func() {
+		require.NoError(t, db.Close())
+	}()
+	_, err = db.ExecContext(context.Background(), fmt.Sprintf("SET GLOBAL lock_wait_timeout = %d", seconds))
+	require.NoError(t, err)
 }
 
 func isLockWait(err error) bool {
