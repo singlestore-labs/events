@@ -183,13 +183,14 @@ func setLockWaitTimeout(t *testing.T, ctx context.Context, seconds int) int {
 	require.NotEmpty(t, dsn)
 	db, err := sql.Open("mysql", dsn)
 	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, db.Close())
-	}()
 	var previous int
-	require.NoError(t, db.QueryRowContext(ctx, "SELECT @@GLOBAL.lock_wait_timeout").Scan(&previous))
-	_, err = db.ExecContext(ctx, fmt.Sprintf("SET GLOBAL lock_wait_timeout = %d", seconds))
+	err = db.QueryRowContext(ctx, "SELECT @@GLOBAL.lock_wait_timeout").Scan(&previous)
+	if err == nil {
+		_, err = db.ExecContext(ctx, fmt.Sprintf("SET GLOBAL lock_wait_timeout = %d", seconds))
+	}
+	closeErr := db.Close()
 	require.NoError(t, err)
+	require.NoError(t, closeErr)
 	return previous
 }
 
@@ -198,11 +199,10 @@ func restoreLockWaitTimeout(t *testing.T, seconds int) {
 	dsn := os.Getenv("EVENTS_S2TEST_DSN")
 	db, err := sql.Open("mysql", dsn)
 	require.NoError(t, err)
-	defer func() {
-		require.NoError(t, db.Close())
-	}()
 	_, err = db.ExecContext(context.Background(), fmt.Sprintf("SET GLOBAL lock_wait_timeout = %d", seconds))
+	closeErr := db.Close()
 	require.NoError(t, err)
+	require.NoError(t, closeErr)
 }
 
 func isLockWait(err error) bool {
