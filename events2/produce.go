@@ -68,7 +68,9 @@ func New[TX eventdb.BasicTX, DB eventdb.BasicDB[TX]](db DB, lockPrefix string) *
 		lockPrefix:     lockPrefix,
 		catchUpBuckets: defaultCatchUpBuckets,
 		catchUpStride:  primesAtLeast100[rand.Intn(len(primesAtLeast100))],
-		catchUpOffset:  rand.Intn(defaultCatchUpBuckets),
+		// Reduced modulo the bucket count. The draw goes up to the largest
+		// stride prime so a larger count, set later, can still start anywhere.
+		catchUpOffset: rand.Intn(primesAtLeast100[len(primesAtLeast100)-1]),
 	}
 	return conn
 }

@@ -17,7 +17,7 @@ func TestSetCatchUpBuckets(t *testing.T) {
 	assert.Equal(t, defaultCatchUpBuckets, conn.catchUpBuckets)
 	assert.GreaterOrEqual(t, conn.catchUpStride, 100)
 	assert.GreaterOrEqual(t, conn.catchUpOffset, 0)
-	assert.Less(t, conn.catchUpOffset, conn.catchUpBuckets)
+	assert.Less(t, conn.catchUpOffset, primesAtLeast100[len(primesAtLeast100)-1])
 	stride, offset := conn.catchUpStride, conn.catchUpOffset
 
 	conn.SetCatchUpBuckets(0)
@@ -129,7 +129,7 @@ func TestCatchUpWalkCoversEveryBucket(t *testing.T) {
 		seen[bucketForStep(step, conn.catchUpStride, conn.catchUpOffset, conn.catchUpBuckets)] = struct{}{}
 	}
 	assert.Len(t, seen, conn.catchUpBuckets)
-	assert.Equal(t, conn.catchUpOffset, bucketForStep(0, conn.catchUpStride, conn.catchUpOffset, conn.catchUpBuckets))
+	assert.Equal(t, conn.catchUpOffset%conn.catchUpBuckets, bucketForStep(0, conn.catchUpStride, conn.catchUpOffset, conn.catchUpBuckets))
 }
 
 func TestCatchUpBucketCountSQL(t *testing.T) {
