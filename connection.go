@@ -134,7 +134,8 @@ type LibraryNoDB struct {
 	broadcastHeartbeat        time.Duration
 	heartbeatRandomness       float64
 	tlsConfig                 *tls.Config
-	producerRunning           atomic.Int32
+	producerRunning           atomic.Int32 // channel worker is up, including a zero sleep
+	catchUpPolling            atomic.Int32 // table scan is running; CatchUpProduceRunning
 	broadcastConsumerBaseName string
 	broadcastConsumerMaxLock  uint32
 	broadcastConsumerSkipLock bool
