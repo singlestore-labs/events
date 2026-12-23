@@ -303,11 +303,15 @@ func ProduceSpecificTxEvents[TX eventmodels.AbstractTX, DB eventmodels.CanTransa
 	if !gateEventsCatchUpLockSeparation.Enabled() {
 		return produceSpecificTxEventsLegacy[TX, DB](ctx, db, ids, producer)
 	}
-	// One attempt. The limit is fastPathSendTimeout, shortened so the locks
-	// are released sendAfterRollbackMargin before the earliest row's
-	// sendAfter. That deadline is read from the database clock. A shorter
-	// caller deadline still wins. When this server is polling and the
-	// deadline has already passed, the rows are left for catch-up.
+	// One attempt. The rows are sent now. sendAfter is the deadline for
+	// releasing their locks, not a time to wait for. The limit is
+	// fastPathSendTimeout, shortened so the locks are released
+	// sendAfterRollbackMargin before the earliest row's sendAfter. That
+	// deadline is read from the database clock. A shorter caller deadline
+	// still wins. A small remainder still starts the attempt; the margin is
+	// what lets a cancellation roll back before catch-up. When this server
+	// is polling and the deadline has already passed, the rows are left for
+	// catch-up.
 	timeout := fastPathSendTimeout
 	if producer != nil && len(ids) > 0 {
 		// remaining is measured when the database evaluates NOW(6). The
