@@ -17,6 +17,7 @@ import (
 	"github.com/memsql/errors"
 	"github.com/muir/libschema"
 	"github.com/muir/libschema/lssinglestore"
+	"github.com/singlestore-labs/codegate"
 
 	"github.com/singlestore-labs/events"
 	"github.com/singlestore-labs/events/eventdb"
@@ -46,6 +47,10 @@ const (
 )
 
 var debugging = os.Getenv("EVENTS_DEBUG_PRODUCE") == "true"
+
+// TODO: remove this code gate once SingleStore catch-up lock separation is stable in production.
+// Disabling it restores the previous catch-up scan and post-commit send.
+var gateEventsCatchUpLockSeparation = codegate.New("EventsCatchUpLockSeparation")
 
 type Connection[TX eventdb.BasicTX, DB eventdb.BasicDB[TX]] struct {
 	eventdb.BasicDB[TX]
@@ -173,6 +178,9 @@ func (c *Connection[TX, DB]) ProduceSpecificTxEvents(ctx context.Context, ids []
 }
 
 func (c *Connection[TX, DB]) ProduceDroppedTxEvents(ctx context.Context, batchSize int) (int, error) {
+	if !gateEventsCatchUpLockSeparation.Enabled() {
+		return produceDroppedTxEventsLegacy[TX, *Connection[TX, DB]](ctx, c, batchSize, c.producer)
+	}
 	return ProduceDroppedTxEvents[TX, *Connection[TX, DB]](ctx, c, batchSize, c.producer, c.catchUpBuckets, c.catchUpStride, c.catchUpOffset)
 }
 
@@ -292,6 +300,9 @@ func LockOrError[TX eventmodels.AbstractTX, DB eventmodels.CanTransact[TX]](
 }
 
 func ProduceSpecificTxEvents[TX eventmodels.AbstractTX, DB eventmodels.CanTransact[TX]](ctx context.Context, db DB, ids []eventmodels.BinaryEventID, producer eventmodels.Producer[eventmodels.BinaryEventID, TX]) (int, error) {
+	if !gateEventsCatchUpLockSeparation.Enabled() {
+		return produceSpecificTxEventsLegacy[TX, DB](ctx, db, ids, producer)
+	}
 	// One attempt. The limit is fastPathSendTimeout, shortened so the locks
 	// are released sendAfterRollbackMargin before the earliest row's
 	// sendAfter. That deadline is read from the database clock. A shorter
@@ -634,6 +645,9 @@ func MarkEventProcessed[TX eventmodels.AbstractTX](ctx context.Context, tx TX, t
 // events as part of that transaction. backupTracer is unused if producer is provided.
 // topics are unvalidated if a producer is not provided.
 func SaveEventsInsideTx[TX eventmodels.AbstractTX](ctx context.Context, backupTracer eventmodels.Tracer, tx TX, optProducer eventmodels.Producer[eventmodels.BinaryEventID, TX], events ...eventmodels.ProducingEvent) (map[string][]eventmodels.BinaryEventID, error) {
+	if !gateEventsCatchUpLockSeparation.Enabled() {
+		return saveEventsInsideTxLegacy[TX](ctx, backupTracer, tx, optProducer, events...)
+	}
 	if len(events) == 0 {
 		return nil, nil
 	}
